@@ -189,15 +189,16 @@ function copyPanel() {
   const el = document.createElement('div');
   el.className = 'op';
   el.innerHTML = `<h2>Copy &amp; paste ground</h2>
-    <ol class="steps"><li>Lasso the area to copy (Shift adds).</li><li>Copy it.</li><li>Pick how to paste, then click on the map where its middle goes. Paste as often as you like.</li></ol>`;
+    <ol class="steps"><li>Lasso the area to copy, with a little plain ground round it (Shift adds).</li><li>Copy it. Its own points, triangles, edges and ground come along exactly; a bunker's lip seams come whole.</li><li>Click on the map where its middle goes. The ground there is cut out under it and a ring round it, and the ring is re-stitched. Paste as often as you like.</li></ol>`;
   const info = document.createElement('div'); info.className = 'muted';
   const row = document.createElement('div'); row.className = 'row';
   const pasteBtn = button('Paste on the map…', () => setTool('paste'), 'primary');
   pasteBtn.disabled = true;
   const copyBtn = button('Copy selection', () => {
-    const outline = lassos.length === 1 ? lassos[0] : hull(lassos.flat());
-    session.clipboard = lassos.length ? copyArea(session.ctx, outline) : null;
-    info.textContent = session.clipboard ? `Copied ${session.clipboard.tris.toLocaleString()} triangles (about ${Math.round(areaOf(outline)).toLocaleString()} sq ft).` : 'Select an area first.';
+    const clip = session.selection.size ? copyArea(session.ctx) : null;
+    session.clipboard = clip && !clip.error ? clip : null;
+    info.textContent = !clip ? 'Select an area first.' : clip.error ? clip.error
+      : `Copied ${clip.tris.toLocaleString()} triangles and ${clip.points.toLocaleString()} points (about ${Math.round(clip.area).toLocaleString()} sq ft).`;
     pasteBtn.disabled = !session.clipboard;
   });
   row.append(button('◌ Lasso an area', () => setTool('lasso')), copyBtn);
@@ -325,18 +326,4 @@ function button(text, onclick, cls = '') {
   return Object.assign(document.createElement('button'), { textContent: text, onclick, className: cls });
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
-function areaOf(poly) {
-  let a = 0;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) a += (poly[j][0] + poly[i][0]) * (poly[j][1] - poly[i][1]);
-  return Math.abs(a / 2);
-}
-function hull(pts) {
-  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lo = [], up = [];
-  for (const q of p) { while (lo.length >= 2 && cross(lo.at(-2), lo.at(-1), q) <= 0) lo.pop(); lo.push(q); }
-  for (const q of p.reverse()) { while (up.length >= 2 && cross(up.at(-2), up.at(-1), q) <= 0) up.pop(); up.push(q); }
-  return lo.slice(0, -1).concat(up.slice(0, -1));
-}
-
 render();

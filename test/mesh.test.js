@@ -47,46 +47,67 @@ describe('refine mesh', () => {
 });
 
 describe('copy and paste', () => {
-  it('moves only points under the pasted outline', async () => {
-    const s = await openCourse(await sampleCourse());
+  // A 41 x 41 grid with a 6 x 6 bunker dug at 7..13; copy the bunker and a
+  // ring of rough, paste it on open ground.
+  const setup = async () => {
+    const bytes = await sampleCourse({ n: 41 });
+    const s = await openCourse(bytes);
     s.apply(s.plan(slopeBunkers, { ...defaults(slopeBunkers, s), depth: 2 }));
     const T = s.terrain;
-    s.selection = new Set([...all(T.triangleCount)].filter((t) => T.material[t] === 1));
-    s.clipboard = copyArea(s.ctx, [[7, 7], [13, 7], [13, 13], [7, 13]]);
-    const z0 = s.terrain.z.slice();
-    const p = s.plan(paste, { mode: 'relief', blend: 0, turn: 0, ground: 'yes', refine: 'no', at: [16, 4] });
-    expect(p.z.points.length).toBeGreaterThan(0);
-    for (const v of p.z.points) {
-      const x = s.terrain.x[v], y = s.terrain.y[v];
-      expect(x >= 13 && x <= 19 && y >= 1 && y <= 7).toBe(true);
-    }
-    expect(p.ground.tris.length).toBeGreaterThan(0);
+    const inBox = (t, lo, hi) => [0, 1, 2].every((j) => { const v = T.indices[3 * t + j]; return T.x[v] >= lo && T.x[v] <= hi && T.y[v] >= lo && T.y[v] <= hi; });
+    s.selection = new Set([...all(T.triangleCount)].filter((t) => inBox(t, 6, 14)));
+    s.clipboard = copyArea(s.ctx);
+    return { s, bytes };
+  };
+  const depthBelowGround = (T, v) => (100 + 0.05 * T.x[v]) - T.z[v];
+
+  it('carries the copied mesh exactly and stitches only its edge', async () => {
+    const { s } = await setup();
+    const clip = s.clipboard;
+    expect(clip.error).toBeUndefined();
+    expect(clip.tris).toBe(128); // 8 x 8 cells
+    const T0 = s.terrain;
+    const p = s.plan(paste, { mode: 'relief', margin: 2, turn: 0, ground: 'yes', at: [28, 28] });
+    expect(p.mesh).toBeTruthy();
     s.apply(p);
-    for (const v of p.z.points) {
-      const x = s.terrain.x[v], y = s.terrain.y[v];
-      const edge = x === 13 || x === 19 || y === 1 || y === 7;
-      if (edge) expect(Math.abs(s.terrain.z[v] - z0[v])).toBeLessThan(0.05); // the rim meets the ground
-      else expect(s.terrain.z[v]).toBeLessThan(z0[v]);
+    const T = s.terrain;
+    expect(validate(T)).toEqual([]);
+    // Every copied triangle is there: same shape (depth below the slope),
+    // same ground, same edges.
+    const srcDepth = [...clip.pz].map((z, i) => (100 + 0.05 * clip.px[i]) - z).sort((a, b) => a - b);
+    const placed = new Set();
+    for (const t of p.selectAfter) for (let j = 0; j < 3; j++) placed.add(T.indices[3 * t + j]);
+    const inPiece = [...placed].filter((v) => T.x[v] >= 24 - 1e-3 && T.x[v] <= 32 + 1e-3 && T.y[v] >= 24 - 1e-3 && T.y[v] <= 32 + 1e-3);
+    expect(inPiece.length).toBe(81);
+    const depth = inPiece.map((v) => depthBelowGround(T, v)).sort((a, b) => a - b);
+    depth.forEach((d, i) => expect(d).toBeCloseTo(srcDepth[i], 3));
+    let sand = 0;
+    for (const t of p.selectAfter) if (T.material[t] === 1) sand++;
+    expect(sand).toBe(72);
+    // Nothing outside the cut moved.
+    for (let v = 0; v < T0.pointCount; v++) {
+      if (p.mesh.movedPoints.has(v)) continue;
+      expect(T.x[v]).toBe(T0.x[v]); expect(T.z[v]).toBe(T0.z[v]);
     }
-    expect(validate(s.terrain)).toEqual([]);
     const { report } = await s.save();
     expect(report).toMatch(/byte-for-byte identical/);
+    expect(report).toMatch(/reused points/);
   });
 
-  it('refines the target first when asked, as one undo step', async () => {
-    const s = await openCourse(await sampleCourse());
-    const T = s.terrain;
-    s.selection = new Set([...all(T.triangleCount)].filter((t) => T.material[t] === 1));
-    s.clipboard = copyArea(s.ctx, [[7, 7], [13, 7], [13, 13], [7, 13]]);
-    s.clipboard.spacing = 0.5;
-    const p = s.plan(paste, { mode: 'absolute', blend: 2, turn: 30, ground: 'no', refine: 'yes', at: [15, 5] });
-    expect(p.group?.length).toBe(2);
+  it('turns, undoes, and refuses spots off the course', async () => {
+    const { s } = await setup();
+    const T0 = s.terrain;
+    const p = s.plan(paste, { mode: 'absolute', margin: 3, turn: 30, ground: 'no', at: [27, 26] });
+    expect(p.mesh).toBeTruthy();
     s.apply(p);
-    expect(s.terrain.triangleCount).toBeGreaterThan(T.triangleCount);
     expect(validate(s.terrain)).toEqual([]);
-    await s.save();
+    const back = await openCourse((await s.save()).bytes);
+    expect(validate(back.terrain)).toEqual([]);
     s.undo();
-    expect(s.terrain.triangleCount).toBe(T.triangleCount);
+    expect(s.terrain).toBe(T0);
+    const off = s.plan(paste, { mode: 'relief', margin: 2, turn: 0, ground: 'yes', at: [38, 38] });
+    expect(off.mesh).toBeNull();
+    expect(off.summary).toMatch(/edge of the course/);
   });
 });
 

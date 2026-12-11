@@ -8,7 +8,7 @@ import { flatten } from './ops/patch.js';
 
 /** What the applied patches may change, gathered from session.done. */
 export function allowedChanges(done) {
-  const a = { z: new Set(), words: new Set(), ground: new Set(), tris: new Set(), fans: new Set(), topology: false, moved: false };
+  const a = { xy: new Set(), z: new Set(), words: new Set(), ground: new Set(), tris: new Set(), fans: new Set(), topology: false, moved: false };
   for (const p of done.flatMap(flatten)) {
     for (const v of p.z.points) a.z.add(v);
     for (const i of p.words.index) a.words.add(i);
@@ -18,6 +18,9 @@ export function allowedChanges(done) {
       for (const t of p.mesh.touchedTris) a.tris.add(t);
       for (const v of p.mesh.touchedPoints) a.fans.add(v);
       for (const i of p.mesh.touchedWords) a.words.add(i);
+      // Paste reuses the slots of the points it cut out.
+      for (const v of p.mesh.movedPoints ?? []) { a.xy.add(v); a.z.add(v); a.fans.add(v); }
+      for (const t of p.mesh.touchedTris) a.ground.add(t);
     }
     if (p.z.points.length || p.mesh) a.moved = true;
   }
@@ -60,9 +63,12 @@ export async function verifySave(input, output, allowed) {
 
   const ax = bits(A.x), bx = bits(B.x), ay = bits(A.y), by = bits(B.y), az = bits(A.z), bz = bits(B.z);
   const ae = bits(A.extra), be = bits(B.extra);
-  let heights = 0, fans = 0;
+  let heights = 0, fans = 0, moved = 0;
   for (let v = 0; v < nv0; v++) {
-    if (ax[v] !== bx[v] || ay[v] !== by[v] || ae[2 * v] !== be[2 * v] || ae[2 * v + 1] !== be[2 * v + 1]) { say(`point ${v} moved sideways`); continue; }
+    if (ax[v] !== bx[v] || ay[v] !== by[v] || ae[2 * v] !== be[2 * v] || ae[2 * v + 1] !== be[2 * v + 1]) {
+      if (!allowed.xy.has(v)) { say(`point ${v} moved sideways`); continue; }
+      moved++;
+    }
     if (az[v] !== bz[v]) { heights++; if (!allowed.z.has(v)) say(`point ${v} changed height outside the edit`); }
     if (A.fan[v] !== B.fan[v]) { fans++; if (!allowed.fans.has(v)) say(`point ${v}: fan fields changed outside the edit`); }
   }
@@ -71,7 +77,7 @@ export async function verifySave(input, output, allowed) {
     const corners = A.indices[3 * t] !== B.indices[3 * t] || A.indices[3 * t + 1] !== B.indices[3 * t + 1] || A.indices[3 * t + 2] !== B.indices[3 * t + 2];
     if (corners) { tris++; if (!allowed.tris.has(t)) say(`triangle ${t} changed corners outside the edit`); }
     if (A.material[t] !== B.material[t] || A.mapping[t] !== B.mapping[t]) { grounds++; if (!allowed.ground.has(t)) say(`triangle ${t} changed ground outside the edit`); }
-    if (A.spare[t] !== B.spare[t]) say(`triangle ${t} changed a field this tool never edits`);
+    if (A.spare[t] !== B.spare[t] && !allowed.tris.has(t)) say(`triangle ${t} changed a field outside the edit`);
     for (let k = 0; k < 3; k++) {
       if (A.words[3 * t + k] !== B.words[3 * t + k]) { words++; if (!allowed.words.has(3 * t + k)) say(`triangle ${t} edge ${k} changed outside the edit`); }
     }
@@ -80,14 +86,19 @@ export async function verifySave(input, output, allowed) {
   if (allowed.topology) {
     const ia = parseMeshIds(await input.read('MeshIDs')), ib = parseMeshIds(await out.read('MeshIDs'));
     if (ib.points.length !== B.pointCount || ib.tris.length !== 4 * B.triangleCount) say('MeshIDs does not match the mesh');
-    if (!same(ia.points, ib.points.subarray(0, nv0)) || !same(ia.tris, ib.tris.subarray(0, 4 * nt0))) say('existing MeshIDs changed');
+    if (!same(ia.points, ib.points.subarray(0, nv0))) say("existing points' MeshIDs changed");
+    for (let t = 0; t < nt0; t++) {
+      if (allowed.tris.has(t)) continue;
+      for (let j = 0; j < 4; j++) if (ia.tris[4 * t + j] !== ib.tris[4 * t + j]) { say(`triangle ${t}'s MeshIDs changed outside the edit`); break; }
+    }
   }
 
   const parts = [];
   if (heights) parts.push(`${heights.toLocaleString()} heights`);
   if (words) parts.push(`${words.toLocaleString()} edge words`);
   if (grounds) parts.push(`${grounds.toLocaleString()} triangles' ground`);
-  if (tris) parts.push(`${tris.toLocaleString()} split or flipped triangles`);
+  if (moved) parts.push(`${moved.toLocaleString()} reused points`);
+  if (tris) parts.push(`${tris.toLocaleString()} replaced, split or flipped triangles`);
   if (B.triangleCount > nt0) parts.push(`${(B.triangleCount - nt0).toLocaleString()} new triangles and ${(B.pointCount - nv0).toLocaleString()} new points`);
   const report = `Checked against the original: ${identical} of ${input.entries.length} entries byte-for-byte identical`
     + (input.entries.length - got.length ? ', RayEngine left out for APCD to rebuild' : '')
