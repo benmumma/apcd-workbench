@@ -3,7 +3,8 @@
 // triangle under each pixel lets a click pick ground.
 //
 // Tools: 'pan' (drag pans, click picks), 'lasso' (drag draws an area to
-// select), 'paste' (the copied outline follows the pointer, click places it).
+// select), 'paste' (the copied outline follows the pointer, click places it),
+// 'pin' and 'point' (click places), 'line' (drag draws an open line).
 // The wheel zooms in every tool. Overlays: selected triangles, points and
 // edges (when zoomed in), the hole in focus, moved points, the paste outline.
 
@@ -19,7 +20,7 @@ export class TopView {
   constructor(canvas, handlers = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.on = handlers; // onPick(t, feet), onLasso(poly, add), onHover(feet), onPlace(feet), onView()
+    this.on = handlers; // onPick(t, feet), onLasso(poly, add), onHover(feet), onPlace(feet, tool), onLine(poly), onView()
     this.session = null;
     this.tool = 'pan';
     this.marks = [];      // [x, y] feet: points an edit moved
@@ -28,6 +29,8 @@ export class TopView {
     this.shade = null;    // (t) => [r, g, b] | null: a color that wins over the ground's
     this.pinMarks = [];   // { x, y, label, on }
     this.lasso = null;    // outline being drawn, feet
+    this.line = null;     // open line being drawn, feet
+    this.sketch = null;   // { line?: [x, y][], point?: [x, y] }: a green tool's line or spot
     this.focus = null;    // { x0, y0, x1, y1 } hole box, feet
     this.showPoints = false;
     this.pending = false;
@@ -192,6 +195,26 @@ export class TopView {
       ctx.strokeText(pin.label, qx + 7, qy - 6); ctx.fillText(pin.label, qx + 7, qy - 6);
     }
     outline(this.lasso, '#ffeb3b', [6, 4]);
+    const open = (poly, color) => {
+      if (!poly || poly.length < 2) return;
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 5; ctx.setLineDash([]);
+      for (const [w, c] of [[5, '#000'], [2.5, color]]) {
+        ctx.lineWidth = w; ctx.strokeStyle = c; ctx.beginPath();
+        poly.forEach(([x, y], i) => { const [qx, qy] = this.toPx(x, y); i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy); });
+        ctx.stroke();
+      }
+      // A tick on the left of the start (as drawn): the side a tier raises.
+      const [ax, ay] = this.toPx(...poly[0]), [bx, by] = this.toPx(...poly[Math.min(poly.length - 1, 3)]);
+      const l = Math.hypot(bx - ax, by - ay) || 1;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + ((by - ay) / l) * 12, ay - ((bx - ax) / l) * 12); ctx.stroke();
+    };
+    open(this.line, '#ffeb3b');
+    open(this.sketch?.line, '#ff9800');
+    if (this.sketch?.point) {
+      const [qx, qy] = this.toPx(...this.sketch.point);
+      ctx.fillStyle = '#ff9800'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(qx, qy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
     outline(this.ghost, '#4fc3f7', [8, 4]);
     if (this.focus) {
       const { x0, y0, x1, y1 } = this.focus;
@@ -220,6 +243,7 @@ export class TopView {
       const tool = e.button === 0 ? this.tool : 'pan';
       drag = { tool, x: e.clientX, y: e.clientY, cx: this.cx, cy: this.cy, moved: false, add: e.shiftKey };
       if (tool === 'lasso') this.lasso = [this.toFeet(px, py)];
+      if (tool === 'line') this.line = [this.toFeet(px, py)];
       cv.setPointerCapture(e.pointerId);
     });
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -230,7 +254,8 @@ export class TopView {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
       if (drag.tool === 'lasso') { this.lasso.push(this.toFeet(px, py)); this.redrawOverlays(); return; }
-      if (drag.tool === 'paste' || drag.tool === 'pin' || !drag.moved) return;
+      if (drag.tool === 'line') { this.line.push(this.toFeet(px, py)); this.redrawOverlays(); return; }
+      if (drag.tool === 'paste' || drag.tool === 'pin' || drag.tool === 'point' || !drag.moved) return;
       this.cx = drag.cx - dx / this.scale; this.cy = drag.cy + dy / this.scale;
       this.redraw();
     });
@@ -244,8 +269,15 @@ export class TopView {
         this.redrawOverlays();
         return;
       }
+      if (d.tool === 'line') {
+        const poly = this.line; this.line = null;
+        const len = poly.reduce((s, p, i) => s + (i ? Math.hypot(p[0] - poly[i - 1][0], p[1] - poly[i - 1][1]) : 0), 0);
+        if (len > 0) this.on.onLine?.(poly);
+        this.redrawOverlays();
+        return;
+      }
       if (d.moved) return;
-      if (d.tool === 'paste' || d.tool === 'pin') { this.on.onPlace?.(this.toFeet(px, py), d.tool); return; }
+      if (d.tool === 'paste' || d.tool === 'pin' || d.tool === 'point') { this.on.onPlace?.(this.toFeet(px, py), d.tool); return; }
       const t = this.owner?.[Math.floor(py) * cv.width + Math.floor(px)] ?? -1;
       if (t >= 0) this.on.onPick?.(t, this.toFeet(px, py));
     });
