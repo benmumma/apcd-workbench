@@ -222,7 +222,7 @@ export function refine(T, area, { target, eligible, flip = true }) {
 }
 
 /** Flip a-b to o-p if the angles opposite a-b sum past 180 degrees and the quad is convex. */
-function shouldFlip(X, Y, a, b, o, p) {
+export function shouldFlip(X, Y, a, b, o, p) {
   const ang = (c, u, v) => {
     const ux = X[u] - X[c], uy = Y[u] - Y[c], vx = X[v] - X[c], vy = Y[v] - Y[c];
     return Math.atan2(Math.abs(ux * vy - uy * vx), ux * vx + uy * vy);
@@ -234,7 +234,7 @@ function shouldFlip(X, Y, a, b, o, p) {
 }
 
 /** All triangles round point v, walking its fan through the neighbour words. */
-function fanOf(R, v, start, I) {
+export function fanOf(R, v, start, I) {
   const out = [start];
   const seen = new Set(out);
   // Walk both ways round v.

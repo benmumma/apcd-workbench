@@ -43,6 +43,8 @@ export class Session {
         .map((t) => t.index),
       /** Strip and blend mappings list their triangles; water runs too. */
       isLaidStrip: (t) => (self.mappingKinds[self.terrain.mapping[t] & 0xffff] ?? 0) >= 3,
+      /** Laid path strips (their mapping lists the triangles by id). */
+      isStrip: (t) => (self.mappingKinds[self.terrain.mapping[t] & 0xffff] ?? 0) === 3,
       isWater: (t) => t < waterTri.length && waterTri[t] === 1,
     };
   }
