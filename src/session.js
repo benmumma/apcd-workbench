@@ -5,7 +5,7 @@
 import { CrzArchive } from './crz/archive.js';
 import { Terrain, parseMeshIds, meshIdBytes } from './crz/terrain.js';
 import { parseTerrainTypes, parseHoles, parseMappingKinds, parseWaterRuns } from './crz/course.js';
-import { applyPatch, isEmpty, validate } from './ops/patch.js';
+import { applyPatch, isEmpty, validate, flatten } from './ops/patch.js';
 import { allowedChanges, verifySave } from './verify.js';
 
 export async function openCourse(bytes) {
@@ -13,15 +13,17 @@ export async function openCourse(bytes) {
   const terrain = Terrain.parse(await archive.read('vertex'));
   terrain.meshIds = parseMeshIds(await archive.read('MeshIDs'));
   const types = archive.has('TerrainTypes') ? parseTerrainTypes(await archive.read('TerrainTypes')) : [];
-  const holes = archive.has('header') ? parseHoles(await archive.read('header')) : [];
+  const header = archive.has('header') ? await archive.read('header') : null;
+  const holes = header ? parseHoles(header) : [];
   const mappingKinds = archive.has('Mappings') ? parseMappingKinds(await archive.read('Mappings')) : new Uint8Array(0);
   const water = archive.has('Water') ? parseWaterRuns(await archive.read('Water')) : [];
-  return new Session(archive, terrain, { types, holes, mappingKinds, water });
+  return new Session(archive, terrain, { types, holes, mappingKinds, water, header });
 }
 
 export class Session {
-  constructor(archive, terrain, { types, holes, mappingKinds, water }) {
+  constructor(archive, terrain, { types, holes, mappingKinds, water, header = null }) {
     Object.assign(this, { archive, terrain, types, holes, mappingKinds, water });
+    this.header = header ? header.slice() : null; // edited in place by pin moves
     this.done = [];
     this.undone = [];
     this.selection = new Set(); // triangle numbers
@@ -54,6 +56,7 @@ export class Session {
   apply(patch) {
     if (isEmpty(patch)) return false;
     this.terrain = applyPatch(this.terrain, patch, 'do');
+    this.applyPins(patch, 'do');
     this.done.push(patch);
     this.undone = [];
     return true;
@@ -63,6 +66,7 @@ export class Session {
     const p = this.done.pop();
     if (!p) return null;
     this.terrain = applyPatch(this.terrain, p, 'undo');
+    this.applyPins(p, 'undo');
     this.undone.push(p);
     return p;
   }
@@ -71,8 +75,24 @@ export class Session {
     const p = this.undone.pop();
     if (!p) return null;
     this.terrain = applyPatch(this.terrain, p, 'do');
+    this.applyPins(p, 'do');
     this.done.push(p);
     return p;
+  }
+
+  /** Pin edits live in the course header, not the mesh. */
+  applyPins(patch, dir) {
+    const parts = flatten(patch);
+    const edits = (dir === 'do' ? parts : [...parts].reverse()).flatMap((q) => (dir === 'do' ? q.pins ?? [] : [...(q.pins ?? [])].reverse()));
+    if (!edits.length) return;
+    const dv = new DataView(this.header.buffer, this.header.byteOffset, this.header.byteLength);
+    for (const e of edits) {
+      const p = dir === 'do' ? e.to : e.from;
+      for (let j = 0; j < 3; j++) dv.setFloat32(e.at + 4 * j, p ? p[j] : 0, true);
+      const h = this.holes[e.hole];
+      h.pinSlots[e.slot].p = p ? [...p] : null;
+      h.pins = h.pinSlots.filter((s) => s.p).map((s) => s.p);
+    }
   }
 
   get dirty() { return this.done.length > 0; }
@@ -88,7 +108,8 @@ export class Session {
     if (problems.length) throw new Error(`Not saved, the mesh failed its checks: ${problems.join('; ')}`);
     const allowed = allowedChanges(this.done);
     const changes = new Map();
-    if (this.dirty) changes.set('vertex', this.terrain.toBytes());
+    if (allowed.mesh) changes.set('vertex', this.terrain.toBytes());
+    if (allowed.pins.size) changes.set('header', this.header);
     if (allowed.topology) changes.set('MeshIDs', meshIdBytes(this.terrain.meshIds));
     // RayEngine is APCD's collision index over the triangles. Moved ground or
     // new triangles make it stale, so it is left out: APCD rebuilds it on

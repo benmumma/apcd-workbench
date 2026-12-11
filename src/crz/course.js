@@ -52,10 +52,16 @@ export function parseHoles(bytes) {
   if (count > 18) return [];
   const holes = [];
   for (let n = 0; n < count; n++) {
-    const h = { number: n + 1, par: u(), tees: [], pins: [], aim: [] };
+    const h = { number: n + 1, par: u(), tees: [], pins: [], pinSlots: [], aim: [] };
     o += 12;
     for (let i = 0; i < 5; i++) { const p = [f(), f(), f()]; f(); u(); if (u()) h.tees.push(p); }
-    for (let i = 0; i < 18; i++) { const p = [f(), f(), f()]; u(); if (p[0] || p[1] || p[2]) h.pins.push(p); }
+    // 18 pin slots: x, y, z feet and a u32 (kept as it is). An empty slot is all zeros.
+    for (let i = 0; i < 18; i++) {
+      const at = o, p = [f(), f(), f()], flag = u();
+      const used = !!(p[0] || p[1] || p[2]);
+      h.pinSlots.push({ at, p: used ? p : null, flag });
+      if (used) h.pins.push(p);
+    }
     o += 8;
     for (let i = 0; i < 5; i++) { const p = [f(), f(), f()]; if (p[0] || p[1] || p[2]) h.aim.push(p); }
     h.green = [f(), f(), f()];
