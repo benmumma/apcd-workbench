@@ -1,52 +1,70 @@
 import { openCourse } from './session.js';
-import { OPERATIONS } from './ops/index.js';
+import { WORKFLOWS, paste } from './ops/index.js';
+import { copyArea, placeOutline } from './ops/paste.js';
+import { flatten } from './ops/patch.js';
+import { trianglesInPolygon } from './mesh/locate.js';
 import { LockedCourseError } from './crz/archive.js';
-import { TopView } from './view/topView.js';
+import { TopView, holeBox, POINTS_FROM } from './view/topView.js';
 
 const $ = (id) => document.getElementById(id);
 let session = null;
 let fileName = '';
 let fileHandle = null;
-const picks = new Set();
+let lassos = [];          // the outlines that made the selection (feet)
+const picks = new Set();  // clicked triangles (for operations that use picks)
 const pickSpots = [];
+let pasteKnobs = null;    // () => knob values, while the copy panel exists
+let showPanel = null;     // id -> show that workflow
 
 const view = new TopView($('map'), {
   onPick(t, spot) {
-    if (!session) return;
     if (picks.has(t)) return;
     picks.add(t); pickSpots.push(spot);
-    view.picks = pickSpots; view.redraw();
-    const type = session.types[session.terrain.material[t]];
-    showPicks(type ? `Picked ${type.name}` : 'Picked');
+    view.picks = pickSpots; view.redrawOverlays();
+    status();
   },
+  onLasso(poly, add) {
+    const tris = trianglesInPolygon(session.terrain, poly);
+    if (!add) { session.selection = new Set(); lassos = []; }
+    for (const t of tris) session.selection.add(t);
+    lassos.push(poly);
+    view.redraw();
+    status(); render();
+  },
+  onHover(feet) {
+    if (!session.clipboard || !pasteKnobs) return;
+    view.ghost = placeOutline(session.clipboard, feet, pasteKnobs().turn);
+    view.redrawOverlays();
+  },
+  onPlace(feet) {
+    const knobs = { ...pasteKnobs(), at: feet };
+    runPatch(session.plan(paste, knobs), $('pasteResult'));
+  },
+  onView() { status(); },
 });
-
-function showPicks(text) {
-  $('picks').hidden = picks.size === 0;
-  $('pickText').textContent = `${text} · ${picks.size} spot${picks.size === 1 ? '' : 's'}: operations that use picks only change ground you clicked.`;
-}
-$('clearPicks').onclick = () => { picks.clear(); pickSpots.length = 0; view.picks = []; view.redraw(); showPicks(''); };
 
 // ---------------------------------------------------------------- open
 
 async function open(file, handle = null) {
   $('file').textContent = `Opening ${file.name}…`;
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    session = await openCourse(bytes);
+    session = await openCourse(new Uint8Array(await file.arrayBuffer()));
     fileName = file.name; fileHandle = handle;
   } catch (err) {
     session = null;
     $('file').textContent = err instanceof LockedCourseError ? err.message : `Could not open ${file.name}: ${err.message}`;
-    render();
-    renderOps();
+    render(); buildPanels();
     return;
   }
   $('file').textContent = fileName;
-  picks.clear(); pickSpots.length = 0; view.picks = []; view.marks = [];
+  picks.clear(); pickSpots.length = 0; lassos = [];
+  view.picks = []; view.marks = []; view.ghost = null;
   view.show(session);
-  render();
-  renderOps();
+  const hole = $('hole');
+  hole.length = 1;
+  for (const h of session.holes) hole.add(new Option(`Hole ${h.number}`, String(h.number - 1)));
+  $('saved').hidden = true;
+  render(); buildPanels(); setTool('pan');
 }
 
 $('open').onchange = (e) => { const f = e.target.files[0]; if (f) open(f); e.target.value = ''; };
@@ -60,7 +78,45 @@ document.addEventListener('drop', async (e) => {
   open(item.getAsFile(), handle);
 });
 
-// ---------------------------------------------------------------- panels
+// ---------------------------------------------------------------- map tools
+
+function setTool(tool) {
+  view.setTool(tool);
+  for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === tool);
+  status();
+}
+for (const b of document.querySelectorAll('[data-tool]')) b.onclick = () => setTool(b.dataset.tool);
+$('clearSel').onclick = () => { session.selection = new Set(); lassos = []; view.redraw(); render(); status(); };
+$('hole').onchange = (e) => {
+  const h = session.holes[Number(e.target.value)];
+  view.setFocus(e.target.value === '' || !h ? null : holeBox(h));
+};
+$('points').onchange = (e) => { view.showPoints = e.target.checked; view.redraw(); };
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input, select')) return;
+  if (!session) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('undo').click(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); $('redo').click(); }
+  else if (e.key === 'Escape') setTool('pan');
+  else if (e.key.toLowerCase() === 'r' && view.tool === 'paste') {
+    const input = $('panelBody').querySelector('[data-knob=turn]');
+    if (input) { input.value = ((Number(input.value) + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; view.ghost = null; }
+  }
+});
+
+function status() {
+  if (!session) { $('status').textContent = ''; return; }
+  const bits = [];
+  if (session.selection.size) bits.push(`${session.selection.size.toLocaleString()} triangles selected`);
+  if (picks.size) bits.push(`${picks.size} spot${picks.size === 1 ? '' : 's'} picked (sloping bunkers does only these)`);
+  if (view.tool === 'lasso') bits.push('Drag round an area to select it; Shift adds to the selection');
+  if (view.tool === 'paste') bits.push('Click to paste · R turns 15° · Esc stops');
+  if (view.showPoints && view.scale < POINTS_FROM) bits.push('Zoom in to see points and edges');
+  $('status').textContent = bits.join(' · ');
+  $('clearSel').disabled = !session.selection.size;
+}
+
+// ---------------------------------------------------------------- sidebar
 
 function render() {
   const has = !!session;
@@ -69,6 +125,7 @@ function render() {
   $('redo').disabled = !session?.undone.length;
   $('about').hidden = has;
   $('course').hidden = !has;
+  $('toolbar').hidden = !has;
   if (has) {
     const t = session.terrain;
     $('course').innerHTML = `<h2>${esc(fileName)}</h2>
@@ -77,36 +134,93 @@ function render() {
       ${session.done.length ? `<div class="result">${session.done.length} edit${session.done.length === 1 ? '' : 's'} not saved yet.</div>` : ''}`;
   }
   $('notice').hidden = !session?.needsValidate;
-  $('notice').innerHTML = 'Ground has moved. After saving, open the file in the Course Designer and run <b>Validate &amp; Save</b> before playing it in Links: that rebuilds the collision data this tool leaves out.';
+  $('notice').innerHTML = 'After saving, open the file in the Course Designer and run <b>Validate &amp; Save</b> before playing it in Links: that rebuilds the collision data this tool leaves out when ground or triangles change.';
 }
 
-function renderOps() {
-  const box = $('ops');
-  box.innerHTML = '';
+function goHome() { $('home').hidden = false; $('panel').hidden = true; if (view.tool === 'paste') setTool('pan'); }
+$('back').onclick = goHome;
+
+function buildPanels() {
+  const tiles = $('tiles'), body = $('panelBody');
+  tiles.innerHTML = ''; body.innerHTML = '';
+  goHome();
   if (!session) return;
-  for (const op of OPERATIONS) {
+  const panels = new Map();
+  for (const wf of WORKFLOWS) {
+    const tile = document.createElement('button');
+    tile.className = 'tile';
+    tile.innerHTML = `<span class="icon">${wf.icon}</span><span>${esc(wf.label)}</span>`;
+    tile.onclick = () => showPanel(wf.id);
+    tiles.append(tile);
     const el = document.createElement('div');
-    el.className = 'op';
-    el.innerHTML = `<h2>${esc(op.label)}</h2><p class="help">${esc(op.help)}</p>`;
-    const knobs = {};
-    for (const k of op.knobs) el.append(knobInput(k, knobs));
-    const run = document.createElement('button');
-    run.className = 'primary';
-    run.textContent = `Apply${op.usesPicks ? '' : ' to the whole course'}`;
-    const out = document.createElement('div');
-    out.className = 'result';
-    run.onclick = () => {
-      const values = Object.fromEntries(Object.entries(knobs).map(([k, get]) => [k, get()]));
-      const patch = session.plan(op, values, op.usesPicks ? picks : new Set());
-      const changed = session.apply(patch);
-      out.className = changed ? 'result' : 'result warn';
-      out.textContent = changed ? patch.summary : `Nothing changed. ${patch.summary}`;
-      markPatch(changed ? patch : null);
-      render();
-    };
-    el.append(run, out);
-    box.append(el);
+    el.hidden = true;
+    el.append(wf.kind === 'copy' ? copyPanel() : opPanel(wf.op));
+    body.append(el);
+    panels.set(wf.id, el);
   }
+  showPanel = (id) => {
+    $('home').hidden = true; $('panel').hidden = false;
+    for (const [k, el] of panels) el.hidden = k !== id;
+  };
+}
+
+function opPanel(op) {
+  const el = document.createElement('div');
+  el.className = 'op';
+  el.innerHTML = `<h2>${esc(op.label)}</h2><p class="help">${esc(op.help)}</p>`;
+  if (op.usesSelection) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.append(button('◌ Lasso an area', () => setTool('lasso')));
+    el.append(row);
+  }
+  const knobs = {};
+  for (const k of op.knobs) el.append(knobInput(k, knobs));
+  const out = document.createElement('div');
+  out.className = 'result';
+  const run = button(op.usesSelection ? 'Apply to the selection' : op.usesPicks ? 'Apply' : 'Apply to the whole course', () => {
+    const values = Object.fromEntries(Object.entries(knobs).map(([k, get]) => [k, get()]));
+    runPatch(session.plan(op, values, op.usesPicks ? picks : new Set()), out);
+  }, 'primary');
+  el.append(run, out);
+  return el;
+}
+
+function copyPanel() {
+  const el = document.createElement('div');
+  el.className = 'op';
+  el.innerHTML = `<h2>Copy &amp; paste ground</h2>
+    <ol class="steps"><li>Lasso the area to copy (Shift adds).</li><li>Copy it.</li><li>Pick how to paste, then click on the map where its middle goes. Paste as often as you like.</li></ol>`;
+  const info = document.createElement('div'); info.className = 'muted';
+  const row = document.createElement('div'); row.className = 'row';
+  const pasteBtn = button('Paste on the map…', () => setTool('paste'), 'primary');
+  pasteBtn.disabled = true;
+  const copyBtn = button('Copy selection', () => {
+    const outline = lassos.length === 1 ? lassos[0] : hull(lassos.flat());
+    session.clipboard = lassos.length ? copyArea(session.ctx, outline) : null;
+    info.textContent = session.clipboard ? `Copied ${session.clipboard.tris.toLocaleString()} triangles (about ${Math.round(areaOf(outline)).toLocaleString()} sq ft).` : 'Select an area first.';
+    pasteBtn.disabled = !session.clipboard;
+  });
+  row.append(button('◌ Lasso an area', () => setTool('lasso')), copyBtn);
+  el.append(row, info);
+  const knobs = {};
+  for (const k of paste.knobs) el.append(knobInput(k, knobs));
+  pasteKnobs = () => Object.fromEntries(Object.entries(knobs).map(([k, get]) => [k, get()]));
+  const out = document.createElement('div'); out.className = 'result'; out.id = 'pasteResult';
+  el.append(pasteBtn, out);
+  return el;
+}
+
+function runPatch(patch, out) {
+  const changed = session.apply(patch);
+  out.className = changed ? 'result' : 'result warn';
+  out.textContent = changed ? patch.summary : `Nothing changed. ${patch.summary}`;
+  if (changed) {
+    const withSel = flatten(patch).find((p) => p.selectAfter);
+    if (withSel) session.selection = new Set(withSel.selectAfter);
+    markPatch(patch);
+  }
+  $('saved').hidden = true;
+  render(); status();
 }
 
 function knobInput(k, knobs) {
@@ -116,6 +230,7 @@ function knobInput(k, knobs) {
   const value = k.default(session.ctx);
   if (k.type === 'number') {
     const i = Object.assign(document.createElement('input'), { type: 'number', min: k.min, max: k.max, step: k.step, value });
+    i.dataset.knob = k.key;
     knobs[k.key] = () => Number(i.value);
     wrap.append(i);
   } else if (k.type === 'select') {
@@ -146,31 +261,40 @@ function knobInput(k, knobs) {
 
 function markPatch(patch) {
   const t = session.terrain;
-  view.marks = patch ? patch.z.points.map((v) => [t.x[v], t.y[v]]) : [];
-  if (patch && !patch.z.points.length) {
-    // Edge edits: mark each changed edge's middle.
+  view.marks = [];
+  for (const p of patch ? flatten(patch) : []) {
+    for (const v of p.z.points) view.marks.push([t.x[v], t.y[v]]);
     const seen = new Set();
-    for (const i of patch.words.index) {
-      const tri = (i / 3) | 0, k = i % 3;
-      const [a, b] = t.edgePoints(tri, k);
+    for (const i of p.words.index) {
+      const [a, b] = t.edgePoints((i / 3) | 0, i % 3);
       const key = a < b ? `${a},${b}` : `${b},${a}`;
       if (seen.has(key)) continue;
       seen.add(key);
       view.marks.push([(t.x[a] + t.x[b]) / 2, (t.y[a] + t.y[b]) / 2]);
     }
   }
+  if (view.marks.length > 200000) view.marks = [];
   view.redraw();
 }
 
-$('undo').onclick = () => { if (session.undo()) { markPatch(null); render(); } };
-$('redo').onclick = () => { const p = session.redo(); if (p) { markPatch(p); render(); } };
+$('undo').onclick = () => {
+  if (!session.undo()) return;
+  const nt = session.terrain.triangleCount;
+  session.selection = new Set([...session.selection].filter((t) => t < nt));
+  markPatch(null); render(); status();
+};
+$('redo').onclick = () => { const p = session.redo(); if (p) { markPatch(p); render(); status(); } };
 
 // ---------------------------------------------------------------- save
 
 $('save').onclick = async () => {
-  let bytes;
-  try { bytes = await session.save(); } catch (err) { alertBox(err.message); return; }
+  $('save').disabled = true;
+  let result;
+  try { result = await session.save(); } catch (err) { $('notice').hidden = false; $('notice').textContent = err.message; $('save').disabled = false; return; }
+  $('save').disabled = false;
+  const { bytes, report } = result;
   const suggested = fileName.replace(/(\.crz)?$/i, (m) => ` (workbench)${m || '.crz'}`);
+  let where = null;
   if (window.showSaveFilePicker) {
     try {
       const h = await window.showSaveFilePicker({
@@ -180,19 +304,39 @@ $('save').onclick = async () => {
       });
       const w = await h.createWritable();
       await w.write(bytes); await w.close();
-      $('file').textContent = `${fileName}: saved as ${h.name}`;
-      return;
+      where = h.name;
     } catch (err) {
       if (err.name === 'AbortError') return;
     }
   }
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: suggested });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-  $('file').textContent = `${fileName}: saved as ${suggested} in your downloads`;
+  if (!where) {
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: suggested });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    where = `${suggested} in your downloads`;
+  }
+  $('saved').hidden = false;
+  $('saved').textContent = `Saved as ${where}. ${report}`;
 };
 
-function alertBox(text) { $('notice').hidden = false; $('notice').textContent = text; }
+// ---------------------------------------------------------------- helpers
+
+function button(text, onclick, cls = '') {
+  return Object.assign(document.createElement('button'), { textContent: text, onclick, className: cls });
+}
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+function areaOf(poly) {
+  let a = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) a += (poly[j][0] + poly[i][0]) * (poly[j][1] - poly[i][1]);
+  return Math.abs(a / 2);
+}
+function hull(pts) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo.at(-2), lo.at(-1), q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length >= 2 && cross(up.at(-2), up.at(-1), q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
 
 render();

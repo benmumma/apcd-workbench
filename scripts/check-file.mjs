@@ -17,7 +17,7 @@ const ms = () => `${Math.round(performance.now() - t)} ms`;
 console.log(`opened in ${ms()}: ${s.terrain.pointCount.toLocaleString()} points, ${s.terrain.triangleCount.toLocaleString()} triangles, ${s.types.length} types, ${s.holes.length} holes`);
 
 t = performance.now();
-const same = await s.save();
+const { bytes: same } = await s.save();
 const identical = same.length === bytes.length && same.every((b, i) => b === bytes[i]);
 console.log(`no-op save in ${ms()}: ${identical ? 'byte-identical' : 'DIFFERENT'}`);
 if (!identical) process.exit(1);
@@ -25,14 +25,15 @@ if (!identical) process.exit(1);
 for (const op of OPERATIONS) {
   const knobs = Object.fromEntries(op.knobs.map((k) => [k.key, k.default(s.ctx)]));
   t = performance.now();
+  if (op.usesSelection) continue;
   const p = s.plan(op, knobs);
   console.log(`${op.label} (${ms()}): ${p.summary}`);
   s.apply(p);
 }
 
 t = performance.now();
-const out = await s.save();
-console.log(`edited save in ${ms()}: ${(out.length / 1e6).toFixed(1)} MB${s.needsValidate ? ', RayEngine left for APCD to rebuild' : ''}`);
+const { bytes: out, report } = await s.save();
+console.log(`edited save in ${ms()}: ${(out.length / 1e6).toFixed(1)} MB. ${report}`);
 const again = await openCourse(out);
 const z = s.terrain.z, z2 = again.terrain.z;
 let diff = 0;

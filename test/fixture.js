@@ -27,11 +27,20 @@ export function gridTerrain(n = 21, { sand = [7, 13], slope = 0.05 } = {}) {
       words[3 * ti + k] = other ? (other[0] | (((other[1] + 2) % 3) << 26)) >>> 0 : 0x800fffff;
     }
   });
+  // Fan fields: a triangle at each point (the border one where the point starts a border edge).
+  const count = new Array(nv).fill(0), any = new Array(nv).fill(-1), border = new Array(nv).fill(-1);
+  tris.forEach((t, ti) => { for (let k = 0; k < 3; k++) { count[t[k]]++; if (any[t[k]] < 0) any[t[k]] = ti; if (!edgeOwner.get(`${t[k]},${t[(k + 2) % 3]}`)) border[t[(k + 2) % 3]] = ti; } });
+  const fans = pts.map((_, v) => {
+    const t = border[v] >= 0 ? border[v] : any[v];
+    const c = tris[t].indexOf(v);
+    const hi = ((t >>> 16) & 15) | ((count[v] + (border[v] >= 0 ? 1 : 0)) << 4) | (c << 10) | (border[v] >= 0 ? 0x8000 : 0);
+    return ((hi << 16) | (t & 0xffff)) >>> 0;
+  });
   const wide = nv > 0xffff, ts = wide ? 20 : 14;
   const bytes = new Uint8Array(8 + 24 * nv + 4 + 12 * nt + ts * nt);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, 6, true); dv.setUint32(4, nv, true);
-  pts.forEach((p, v) => { const o = 8 + 24 * v; dv.setFloat32(o, p[0], true); dv.setFloat32(o + 4, p[1], true); dv.setFloat32(o + 8, p[2], true); });
+  pts.forEach((p, v) => { const o = 8 + 24 * v; dv.setFloat32(o, p[0], true); dv.setFloat32(o + 4, p[1], true); dv.setFloat32(o + 8, p[2], true); dv.setUint32(o + 20, fans[v], true); });
   let o = 8 + 24 * nv;
   dv.setUint32(o, nt, true); o += 4;
   for (const w of words) { dv.setUint32(o, w, true); o += 4; }
@@ -83,9 +92,21 @@ export async function sampleCourse(opts) {
   return archive([
     ['newformat', new Uint8Array(6)],
     ['TerrainTypes', terrainTypes([['Rough', 3], ['Bunker', 4]])],
-    ['MeshIDs', new Uint8Array(16)],
+    ['MeshIDs', meshIds(opts?.n ?? 21)],
     ['vertex', gridTerrain(opts?.n, opts)],
     ['RayEngine', new Uint8Array(64).fill(7)],
     ['Shapes', new Uint8Array(16)],
   ]);
+}
+
+/** MeshIDs for an n x n grid: an id per point, four per triangle. */
+export function meshIds(n = 21) {
+  const nv = n * n, nt = 2 * (n - 1) * (n - 1);
+  const out = new Uint8Array(8 + 4 * nv + 16 * nt);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, nv, true);
+  for (let i = 0; i < nv; i++) dv.setUint32(4 + 4 * i, (0x80000000 | (1000 + i)) >>> 0, true);
+  dv.setUint32(4 + 4 * nv, nt, true);
+  for (let i = 0; i < 4 * nt; i++) dv.setUint32(8 + 4 * nv + 4 * i, (0x80000000 | (5000 + i)) >>> 0, true);
+  return out;
 }
