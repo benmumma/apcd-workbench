@@ -1,0 +1,19 @@
+{
+  "name": "apcd-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser helper that edits Arnold Palmer Course Designer saves (.crz) in place",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check": "node scripts/check-file.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  }
+}
