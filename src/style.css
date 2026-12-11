@@ -10,7 +10,7 @@ button, .button { background: #33373b; color: var(--text); border: 1px solid var
 button:disabled { opacity: 0.45; cursor: default; }
 .primary { background: #2e6b31; border-color: #3d8a41; }
 main { flex: 1; display: flex; min-height: 0; }
-aside { width: 340px; overflow-y: auto; border-right: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+aside { width: 360px; overflow-y: auto; border-right: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 section, .op { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
 section p { margin: 0 0 6px; }
 .op .help { color: var(--muted); margin: 0 0 8px; }
@@ -28,3 +28,19 @@ canvas { width: 100%; height: 100%; display: block; cursor: crosshair; touch-act
 .overlay { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,.7); padding: 6px 10px; border-radius: 4px; }
 .hint { position: absolute; bottom: 6px; right: 10px; font-size: 12px; }
 body.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; text-align: center; }
+.tile:hover { border-color: var(--accent); }
+.tile .icon { font-size: 26px; line-height: 1; }
+.back { margin-bottom: 8px; }
+#panel h2 { font-size: 15px; }
+.ok { border-color: #2e6b31; background: #1d2b1e; }
+.toolbar { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toolbar button.on { background: #2e6b31; border-color: #3d8a41; }
+.toolbar select { background: #33373b; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
+.toolbar .sep { width: 10px; }
+.check { background: #33373b; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; display: inline-flex; gap: 6px; align-items: center; }
+.overlay.bottom { top: auto; bottom: 8px; left: 8px; max-width: 70%; }
+.overlay:empty { display: none; }
+.steps { margin: 0 0 8px; padding-left: 18px; color: var(--muted); }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }

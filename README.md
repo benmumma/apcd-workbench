@@ -7,10 +7,17 @@ operation, save a new `.crz`, and keep working in APCD.
 Everything runs in your browser. The course file never leaves your computer,
 and your original file is never changed: every save is a new file.
 
-## Operations
+## Workflows
 
-| Operation | What it does |
+The sidebar starts as a row of icons, one per workflow. Click one for its
+options; **Back** returns to the list. Above the map: **Move**, **Lasso select**
+(drag round an area; Shift adds), a hole picker that frames one hole at a time
+and dims the rest, and **Points & edges** to see the mesh itself once zoomed in.
+
+| Workflow | What it does |
 | --- | --- |
+| Copy & paste ground | Lasso an area, copy it, then click where its middle goes (R turns it 15°). Heights either follow the ground there (the copy's bumps and hollows laid on the local slope) or keep the copy's own heights. A blend ring eases it into the surrounding ground. Optionally paints the copy's ground types too (never onto seam strips, cart paths or water), and by default refines the target to the copy's spacing first so the detail survives. |
+| Refine mesh | Splits long edges in the selected area (longest-edge bisection) until none is longer than the target, then flips diagonals on flat, same-ground pairs for rounder triangles. Points are only added on existing edges, so the ground keeps its exact shape. Seam strips, cart paths and water are left alone. |
 | Sloping bunkers | Digs bunkers into pits: a floor tilted to the lip's own slope, deeper under the green-side face, a steep face toward the green and a gentler one at the back. The lip and every edge you drew stay exactly where they were. Click bunkers on the map to shape only those; sand areas over a size limit (waste areas) are skipped unless clicked. |
 | Edge sharpness | Sets the sharpness (0 softest to 4, APCD's -1) of every edge where one set of grounds meets another, such as all fairway/rough edges, in one step. |
 
@@ -42,19 +49,37 @@ the file.
 ## Adding an operation
 
 Write a module in `src/ops/` with an `id`, `label`, `help`, `knobs` and
-`plan(ctx, knobs, picks)`, and list it in `src/ops/index.js`. `plan` returns a
-patch (old and new heights, old and new neighbour words; see
-`src/ops/patch.js`) and changes nothing itself. The page applies it, keeps it
+`plan(ctx, knobs, picks)`, list it in `src/ops/index.js`, and give it a tile in
+`WORKFLOWS` there. `plan` returns a patch (old and new heights, neighbour
+words, ground, or a new mesh; see `src/ops/patch.js`) and changes nothing
+itself. Whatever the patch lists is all the save check will let change. The page applies it, keeps it
 for undo, and saves. `ctx` has the terrain (`src/crz/terrain.js`), the ground
 types and the holes.
 
 ## How saving works
 
+The rule: everything in the file stays identical except what you edited.
+
 The file is an `ARC0` archive of zlib entries. Saving rewrites only the entries
-an edit changed (today: `vertex`, the terrain mesh, edited in place: heights and
-sharpness bits only, so point and triangle order, fans and `MeshIDs` stay
-valid) and copies every other entry's packed bytes and checksum unchanged.
-Opening and saving with no edits gives back the identical file.
+an edit changed and copies every other entry's packed bytes and checksum
+unchanged. Opening and saving with no edits gives back the identical file.
+
+- Height and sharpness edits rewrite `vertex` in place.
+- Refine and paste add points and triangles at the end, so every existing
+  point and triangle keeps its number. Split triangles are rewritten in
+  place, and the fans and neighbour words around them are fixed up. `MeshIDs`
+  gets one fresh id per new point, and split triangles copy their parent's
+  four ids. A course holds at most 1,048,574 triangles (neighbours use 20
+  bits); refine stops there.
+
+**Every save is checked.** Before a file is written, it is reopened and
+compared with the one you opened. Every other entry must be byte-for-byte
+the same. In the mesh, no point may move sideways, and no height, triangle,
+ground or edge may differ unless an applied edit said it would change it. The
+mesh's own links (neighbours, fans) are validated too. If anything fails, the
+save is refused with the reason. The page shows what the check found, for
+example "439 of 442 entries byte-for-byte identical… only 517 heights …
+changed, all inside your edits".
 
 ### What is known about the format
 
@@ -66,13 +91,16 @@ Opening and saving with no edits gives back the identical file.
 - `TerrainTypes` v4 (243-byte records), `header` v15 (holes), `Mappings` v5
   (planar, strip and blend records), `Water`, `2DPlant` are read the same way as
   OpenLinks2003 documents them.
+- Point fan field (the u32 after the floats): low 20 bits a triangle at the
+  point (for a border point, the one whose border edge starts there), bits
+  20-25 the fan size (+1 on the border), bits 26-27 the point's corner in
+  that triangle, bit 31 border point.
+- `MeshIDs`: one id per point (`0x8000xxxx`), four per triangle.
 - Not decoded: `RayEngine`'s node layout (left for APCD to rebuild), what
-  `MeshIDs` holds per triangle (fine while triangles are not added),
-  `ObjectCull.dat`.
+  the four `MeshIDs` per triangle mean, `ObjectCull.dat`.
 
 Next on the list: seam blends (new strip triangles along every boundary
-between two grounds) and copy/paste of terrain. Both add triangles, so they wait
-on tests of how APCD treats new `MeshIDs`.
+between two grounds).
 
 ## Credits
 

@@ -38,7 +38,7 @@ export function parseTerrainTypes(bytes) {
   return out;
 }
 
-/** `header` v15: per hole tees, pins and the green's centre (feet). */
+/** `header` v15: per hole tees, pins, aim points and the green's centre (feet). */
 export function parseHoles(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let o = 0;
@@ -52,14 +52,51 @@ export function parseHoles(bytes) {
   if (count > 18) return [];
   const holes = [];
   for (let n = 0; n < count; n++) {
-    const h = { number: n + 1, par: u(), tees: [], pins: [] };
+    const h = { number: n + 1, par: u(), tees: [], pins: [], aim: [] };
     o += 12;
     for (let i = 0; i < 5; i++) { const p = [f(), f(), f()]; f(); u(); if (u()) h.tees.push(p); }
     for (let i = 0; i < 18; i++) { const p = [f(), f(), f()]; u(); if (p[0] || p[1] || p[2]) h.pins.push(p); }
-    o += 8 + 5 * 12;
+    o += 8;
+    for (let i = 0; i < 5; i++) { const p = [f(), f(), f()]; if (p[0] || p[1] || p[2]) h.aim.push(p); }
     h.green = [f(), f(), f()];
     o += 6;
     holes.push(h);
   }
   return holes;
+}
+
+/**
+ * `Mappings` v5: just each record's kind (0 planar, 1 cylindrical,
+ * 2 spherical, 3 strip, 4 blend). Triangles name a record by position in the
+ * low 16 bits of their mapping field.
+ */
+export function parseMappingKinds(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== 5) throw new Error('Mappings version is not supported.');
+  const count = dv.getUint32(4, true);
+  const kinds = new Uint8Array(count);
+  let o = 48;
+  for (let i = 0; i < count; i++) {
+    const kind = dv.getUint32(o, true);
+    const nameLength = dv.getUint32(o + 8, true);
+    o += 12 + nameLength;
+    kinds[i] = kind;
+    if (kind === 4) o += 20;
+    else if (kind <= 2) o += 8 + 64;
+    else if (kind === 3) {
+      o += 8;
+      const nt = dv.getUint32(o, true); o += 4 + 20 * nt;
+      const nc = dv.getUint32(o, true); o += 4 + 16 * nc;
+    } else throw new Error(`Unknown mapping kind ${kind}.`);
+  }
+  return kinds;
+}
+
+/** `Water`: the still-water triangles, as (first, count) runs. */
+export function parseWaterRuns(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const runs = dv.getUint32(4, true);
+  const out = [];
+  for (let i = 0; i < runs; i++) out.push([dv.getUint32(8 + 8 * i, true), dv.getUint32(12 + 8 * i, true)]);
+  return out;
 }

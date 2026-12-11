@@ -14,7 +14,7 @@ describe('archive', () => {
   it('saves an unedited course byte for byte', async () => {
     const bytes = await sampleCourse();
     const s = await openCourse(bytes);
-    expect(same(await s.save(), bytes)).toBe(true);
+    expect(same((await s.save()).bytes, bytes)).toBe(true);
   });
 
   it('replaces and drops entries, keeping the rest exactly', async () => {
@@ -69,7 +69,7 @@ describe('edge sharpness', () => {
     s.undo();
     expect(same(s.terrain.words, before)).toBe(true);
     // The bytes follow the edit and the undo.
-    const reopened = await openCourse(await s.save());
+    const reopened = await openCourse((await s.save()).bytes);
     expect(same(reopened.terrain.words, before)).toBe(true);
   });
 });
@@ -98,7 +98,7 @@ describe('sloping bunkers', () => {
     // Running it again steepens the faces but never digs past the limit.
     for (let r = 0; r < 3; r++) s.apply(s.plan(slopeBunkers, knobs));
     for (const v of moved) expect(z0[v] - s.terrain.z[v]).toBeLessThanOrEqual(4 + 1e-4);
-    const out = new CrzArchive(await s.save());
+    const out = new CrzArchive((await s.save()).bytes);
     expect(out.has('RayEngine')).toBe(false);
     expect(out.has('MeshIDs')).toBe(true);
   });
