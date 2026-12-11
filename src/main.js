@@ -5,6 +5,7 @@ import { flatten } from './ops/patch.js';
 import { trianglesInPolygon } from './mesh/locate.js';
 import { LockedCourseError } from './crz/archive.js';
 import { TopView, holeBox, POINTS_FROM } from './view/topView.js';
+import { GREEN_TOOLS, planGreen } from './ops/greens.js';
 import { pinPatch, pinReport, greenSlopes, slopeColor, SLOPE_BANDS } from './ops/pins.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ const pickSpots = [];
 let pasteKnobs = null;    // () => knob values, while the copy panel exists
 let showPanel = null;     // id -> show that workflow
 let pinsUi = null;        // { refresh(), place(feet) } while the pins panel exists
+let greensUi = null;      // { line(poly), point(feet) } while the green shaping panel exists
 
 const view = new TopView($('map'), {
   onPick(t, spot) {
@@ -40,9 +42,11 @@ const view = new TopView($('map'), {
   },
   onPlace(feet, tool) {
     if (tool === 'pin') { pinsUi?.place(feet); return; }
+    if (tool === 'point') { greensUi?.point(feet); return; }
     const knobs = { ...pasteKnobs(), at: feet };
     runPatch(session.plan(paste, knobs), $('pasteResult'));
   },
+  onLine(poly) { greensUi?.line(poly); },
   onView() { status(); },
 });
 
@@ -116,6 +120,8 @@ function status() {
   if (view.tool === 'lasso') bits.push('Drag round an area to select it; Shift adds to the selection');
   if (view.tool === 'paste') bits.push('Click to paste · R turns 15° · Esc stops');
   if (view.tool === 'pin') bits.push('Click the pin\'s new spot · Esc stops');
+  if (view.tool === 'line') bits.push('Drag to draw the line; the tick marks its left side · Esc stops');
+  if (view.tool === 'point') bits.push('Click the spot · Esc stops');
   if (view.showPoints && view.scale < POINTS_FROM) bits.push('Zoom in to see points and edges');
   $('status').textContent = bits.join(' · ');
   $('clearSel').disabled = !session.selection.size;
@@ -139,11 +145,16 @@ function render() {
       ${session.done.length ? `<div class="result">${session.done.length} edit${session.done.length === 1 ? '' : 's'} not saved yet.</div>` : ''}`;
   }
   pinsUi?.refresh();
+  greensUi?.refresh();
   $('notice').hidden = !session?.needsValidate;
   $('notice').innerHTML = 'After saving, open the file in the Course Designer and run <b>Validate &amp; Save</b> before playing it in Links: that rebuilds the collision data this tool leaves out when ground or triangles change.';
 }
 
-function goHome() { $('home').hidden = false; $('panel').hidden = true; if (view.pinMarks.length || view.shade) { view.pinMarks = []; view.shade = null; view.redraw(); } if (view.tool === 'paste' || view.tool === 'pin') setTool('pan'); }
+function goHome() {
+  $('home').hidden = false; $('panel').hidden = true;
+  if (view.pinMarks.length || view.shade || view.sketch) { view.pinMarks = []; view.shade = null; view.sketch = null; view.redraw(); }
+  if (['paste', 'pin', 'line', 'point'].includes(view.tool)) setTool('pan');
+}
 $('back').onclick = goHome;
 
 function buildPanels() {
@@ -160,15 +171,19 @@ function buildPanels() {
     tiles.append(tile);
     const el = document.createElement('div');
     el.hidden = true;
-    el.append(wf.kind === 'copy' ? copyPanel() : wf.kind === 'pins' ? pinsPanel() : opPanel(wf.op));
+    el.append(wf.kind === 'copy' ? copyPanel() : wf.kind === 'pins' ? pinsPanel() : wf.kind === 'greens' ? greensPanel() : opPanel(wf.op));
     body.append(el);
     panels.set(wf.id, el);
   }
   showPanel = (id) => {
     $('home').hidden = true; $('panel').hidden = false;
     for (const [k, el] of panels) el.hidden = k !== id;
-    if (id !== 'pins') { view.pinMarks = []; view.shade = null; view.redraw(); }
+    if (id !== 'pins') view.pinMarks = [];
+    view.shade = null;
+    if (id !== 'greens') view.sketch = null;
+    view.redraw();
     pinsUi?.refresh();
+    greensUi?.refresh();
   };
 }
 
@@ -272,6 +287,61 @@ function pinsPanel() {
       runPatch(pinPatch(session, Number(holeSel.value), slot, feet), out);
     },
   };
+  return el;
+}
+
+function greensPanel() {
+  const el = document.createElement('div');
+  el.className = 'op';
+  el.innerHTML = `<h2>Green shaping</h2><ol class="steps"><li>Lasso the green, or the part of it to shape.</li><li>Pick a tool; draw its line or click its spot if it needs one.</li><li>Apply. The edit fades out towards the area's edge, so the ground round it and its seams stay put. Undo takes it back in one step.</li></ol>`;
+  const toolRow = document.createElement('div'); toolRow.className = 'row tools';
+  const shadeBox = document.createElement('label'); shadeBox.className = 'check';
+  shadeBox.innerHTML = '<input type="checkbox" checked> Shade green slopes';
+  const legend = document.createElement('div'); legend.className = 'legend';
+  legend.innerHTML = SLOPE_BANDS.map(([, c, label]) => `<span><i style="background:rgb(${c.join(',')})"></i>${label}</span>`).join('');
+  const body = document.createElement('div');
+  const out = document.createElement('div'); out.className = 'result';
+  el.append(toolRow, shadeBox, legend, body, out);
+  const shade = (t) => { const sl = greenSlopes(session).byTri.get(t); return sl == null ? null : slopeColor(sl); };
+  shadeBox.querySelector('input').onchange = () => refresh();
+  let tool = GREEN_TOOLS[0], knobs = {}, sketch = { line: null, point: null };
+  const buttons = new Map();
+  for (const g of GREEN_TOOLS) {
+    const b = button(`${g.icon} ${g.label}`, () => pick(g));
+    b.title = g.help;
+    buttons.set(g.id, b); toolRow.append(b);
+  }
+  const draw = () => { view.sketch = { line: tool.input === 'line' ? sketch.line : null, point: tool.input === 'point' ? sketch.point : null }; view.redrawOverlays(); };
+  const pick = (g) => {
+    tool = g; knobs = {};
+    for (const [id, b] of buttons) b.classList.toggle('on', id === g.id);
+    body.innerHTML = `<p class="help">${esc(g.help)}</p>`;
+    const row = document.createElement('div'); row.className = 'row';
+    row.append(button('◌ Lasso the area', () => setTool('lasso')));
+    if (g.input === 'line') row.append(button('✎ Draw the line', () => setTool('line')));
+    if (g.input === 'point') row.append(button('◎ Click the spot', () => setTool('point')));
+    body.append(row);
+    for (const k of g.knobs) body.append(knobInput(k, knobs));
+    body.append(button('Apply to the selection', () => {
+      const values = Object.fromEntries(Object.entries(knobs).map(([k, get]) => [k, get()]));
+      runPatch(planGreen(session.ctx, tool, values, sketch), out);
+      refresh();
+    }, 'primary'));
+    if (['line', 'point'].includes(view.tool)) setTool('pan');
+    draw();
+  };
+  const refresh = () => {
+    if ($('panel').hidden || el.parentElement?.hidden) return;
+    view.shade = shadeBox.querySelector('input').checked ? shade : null;
+    view.redraw();
+    draw();
+  };
+  greensUi = {
+    refresh,
+    line(poly) { sketch.line = poly; setTool('pan'); draw(); },
+    point(feet) { sketch.point = feet; setTool('pan'); draw(); },
+  };
+  pick(tool);
   return el;
 }
 

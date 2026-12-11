@@ -52,3 +52,5 @@ body.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 .pin.on { background: rgba(255, 235, 59, 0.15); }
 .pin button { padding: 2px 8px; }
 .warnText { color: #f0b429; }
+.tools button { flex: 1 1 30%; font-size: 12px; padding: 5px 4px; }
+.tools button.on { background: #2e6b31; border-color: #3d8a41; }

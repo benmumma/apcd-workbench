@@ -12,7 +12,8 @@ export function refinePatch(ctx, tris, { target, flip }) {
   const skipped = r.stuck ? ` ${r.stuck.toLocaleString()} triangles kept a long edge next to a seam strip, water or the area's edge.` : '';
   if (!r.terrain) { p.summary = `Nothing to refine: no edge in the area is longer than ${target} ft.${skipped}`; return { patch: p, result: r }; }
   p.mesh = { before: T, after: r.terrain, touchedTris: r.touchedTris, touchedPoints: r.touchedPoints, touchedWords: r.touchedWords };
-  p.summary = `${r.added.toLocaleString()} triangles and ${(r.terrain.pointCount - T.pointCount).toLocaleString()} points added, ${r.flipped.toLocaleString()} diagonals flipped. Ground shape unchanged.${skipped}`
+  const n = (k, word) => `${k.toLocaleString()} ${word}${k === 1 ? '' : 's'}`;
+  p.summary = `${n(r.added, 'triangle')} and ${n(r.terrain.pointCount - T.pointCount, 'point')} added, ${n(r.flipped, 'diagonal')} flipped. Ground shape unchanged.${skipped}`
     + (r.full ? ` Stopped at the ${MAX_TRIANGLES.toLocaleString()}-triangle limit of a course.` : '');
   return { patch: p, result: r };
 }

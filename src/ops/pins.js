@@ -27,12 +27,12 @@ export function slopeOf(T, t) {
 /**
  * Green slopes as a golfer reads them: the plane through the green's points
  * within `radius` feet (a single triangle's tilt is too jumpy to read).
- * Cached per terrain.
+ * Cached per terrain and edit.
  * @returns {{ at(x, y): number|null, byTri: Map<number, number> }}
  */
 export function greenSlopes(session, radius = 6) {
   const T = session.terrain;
-  if (session._slopes?.terrain === T) return session._slopes.field;
+  if (session._slopes?.terrain === T && session._slopes.stamp === session.stamp) return session._slopes.field;
   const isGreen = greenTest(session), I = T.indices;
   const pts = new Set(), tris = [];
   for (let t = 0; t < T.triangleCount; t++) if (isGreen(t)) { tris.push(t); for (let j = 0; j < 3; j++) pts.add(I[3 * t + j]); }
@@ -66,7 +66,7 @@ export function greenSlopes(session, radius = 6) {
     byTri.set(t, sl ?? slopeOf(T, t));
   }
   const field = { at, byTri };
-  session._slopes = { terrain: T, field };
+  session._slopes = { terrain: T, stamp: session.stamp, field };
   return field;
 }
 

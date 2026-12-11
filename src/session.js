@@ -57,6 +57,7 @@ export class Session {
     if (isEmpty(patch)) return false;
     this.terrain = applyPatch(this.terrain, patch, 'do');
     this.applyPins(patch, 'do');
+    this.stamp = (this.stamp ?? 0) + 1;
     this.done.push(patch);
     this.undone = [];
     return true;
@@ -67,6 +68,7 @@ export class Session {
     if (!p) return null;
     this.terrain = applyPatch(this.terrain, p, 'undo');
     this.applyPins(p, 'undo');
+    this.stamp = (this.stamp ?? 0) + 1;
     this.undone.push(p);
     return p;
   }
@@ -76,6 +78,7 @@ export class Session {
     if (!p) return null;
     this.terrain = applyPatch(this.terrain, p, 'do');
     this.applyPins(p, 'do');
+    this.stamp = (this.stamp ?? 0) + 1;
     this.done.push(p);
     return p;
   }
