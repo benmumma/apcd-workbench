@@ -25,6 +25,8 @@ export class TopView {
     this.marks = [];      // [x, y] feet: points an edit moved
     this.picks = [];      // [x, y] feet: clicked spots
     this.ghost = null;    // paste outline, feet
+    this.shade = null;    // (t) => [r, g, b] | null: a color that wins over the ground's
+    this.pinMarks = [];   // { x, y, label, on }
     this.lasso = null;    // outline being drawn, feet
     this.focus = null;    // { x0, y0, x1, y1 } hole box, feet
     this.showPoints = false;
@@ -114,7 +116,7 @@ export class TopView {
         const mx = (X[a] + X[b] + X[c]) / 3, my = (Y[a] + Y[b] + Y[c]) / 3;
         if (mx < F.x0 || mx > F.x1 || my < F.y0 || my > F.y1) lit *= 0.3;
       }
-      const col = this.colors[M[t]] ?? PALETTE.none;
+      const col = (this.shade && this.shade(t)) || this.colors[M[t]] || PALETTE.none;
       let r = col[0] * lit, g = col[1] * lit, bl = col[2] * lit;
       if (sel.has(t)) { r = r * 0.55 + 255 * 0.45; g = g * 0.55 + 215 * 0.45; bl = bl * 0.55; }
       const rgb = (0xff000000 | (Math.min(255, bl) << 16) | (Math.min(255, g) << 8) | Math.min(255, r)) >>> 0;
@@ -182,6 +184,13 @@ export class TopView {
       poly.forEach(([x, y], i) => { const [qx, qy] = this.toPx(x, y); i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy); });
       ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
     };
+    for (const pin of this.pinMarks) {
+      const [qx, qy] = this.toPx(pin.x, pin.y);
+      ctx.fillStyle = pin.on ? '#ffeb3b' : '#ffffff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(qx, qy, pin.on ? 6 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.font = 'bold 11px system-ui, sans-serif'; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
+      ctx.strokeText(pin.label, qx + 7, qy - 6); ctx.fillText(pin.label, qx + 7, qy - 6);
+    }
     outline(this.lasso, '#ffeb3b', [6, 4]);
     outline(this.ghost, '#4fc3f7', [8, 4]);
     if (this.focus) {
@@ -221,7 +230,7 @@ export class TopView {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
       if (drag.tool === 'lasso') { this.lasso.push(this.toFeet(px, py)); this.redrawOverlays(); return; }
-      if (drag.tool === 'paste' || !drag.moved) return;
+      if (drag.tool === 'paste' || drag.tool === 'pin' || !drag.moved) return;
       this.cx = drag.cx - dx / this.scale; this.cy = drag.cy + dy / this.scale;
       this.redraw();
     });
@@ -236,7 +245,7 @@ export class TopView {
         return;
       }
       if (d.moved) return;
-      if (d.tool === 'paste') { this.on.onPlace?.(this.toFeet(px, py)); return; }
+      if (d.tool === 'paste' || d.tool === 'pin') { this.on.onPlace?.(this.toFeet(px, py), d.tool); return; }
       const t = this.owner?.[Math.floor(py) * cv.width + Math.floor(px)] ?? -1;
       if (t >= 0) this.on.onPick?.(t, this.toFeet(px, py));
     });

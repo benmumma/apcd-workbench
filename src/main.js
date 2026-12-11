@@ -5,6 +5,7 @@ import { flatten } from './ops/patch.js';
 import { trianglesInPolygon } from './mesh/locate.js';
 import { LockedCourseError } from './crz/archive.js';
 import { TopView, holeBox, POINTS_FROM } from './view/topView.js';
+import { pinPatch, pinReport, greenSlopes, slopeColor, SLOPE_BANDS } from './ops/pins.js';
 
 const $ = (id) => document.getElementById(id);
 let session = null;
@@ -15,6 +16,7 @@ const picks = new Set();  // clicked triangles (for operations that use picks)
 const pickSpots = [];
 let pasteKnobs = null;    // () => knob values, while the copy panel exists
 let showPanel = null;     // id -> show that workflow
+let pinsUi = null;        // { refresh(), place(feet) } while the pins panel exists
 
 const view = new TopView($('map'), {
   onPick(t, spot) {
@@ -36,7 +38,8 @@ const view = new TopView($('map'), {
     view.ghost = placeOutline(session.clipboard, feet, pasteKnobs().turn);
     view.redrawOverlays();
   },
-  onPlace(feet) {
+  onPlace(feet, tool) {
+    if (tool === 'pin') { pinsUi?.place(feet); return; }
     const knobs = { ...pasteKnobs(), at: feet };
     runPatch(session.plan(paste, knobs), $('pasteResult'));
   },
@@ -90,6 +93,7 @@ $('clearSel').onclick = () => { session.selection = new Set(); lassos = []; view
 $('hole').onchange = (e) => {
   const h = session.holes[Number(e.target.value)];
   view.setFocus(e.target.value === '' || !h ? null : holeBox(h));
+  pinsUi?.refresh();
 };
 $('points').onchange = (e) => { view.showPoints = e.target.checked; view.redraw(); };
 document.addEventListener('keydown', (e) => {
@@ -111,6 +115,7 @@ function status() {
   if (picks.size) bits.push(`${picks.size} spot${picks.size === 1 ? '' : 's'} picked (sloping bunkers does only these)`);
   if (view.tool === 'lasso') bits.push('Drag round an area to select it; Shift adds to the selection');
   if (view.tool === 'paste') bits.push('Click to paste · R turns 15° · Esc stops');
+  if (view.tool === 'pin') bits.push('Click the pin\'s new spot · Esc stops');
   if (view.showPoints && view.scale < POINTS_FROM) bits.push('Zoom in to see points and edges');
   $('status').textContent = bits.join(' · ');
   $('clearSel').disabled = !session.selection.size;
@@ -133,11 +138,12 @@ function render() {
       ${session.types.length} ground types · ${session.holes.length} holes</div>
       ${session.done.length ? `<div class="result">${session.done.length} edit${session.done.length === 1 ? '' : 's'} not saved yet.</div>` : ''}`;
   }
+  pinsUi?.refresh();
   $('notice').hidden = !session?.needsValidate;
   $('notice').innerHTML = 'After saving, open the file in the Course Designer and run <b>Validate &amp; Save</b> before playing it in Links: that rebuilds the collision data this tool leaves out when ground or triangles change.';
 }
 
-function goHome() { $('home').hidden = false; $('panel').hidden = true; if (view.tool === 'paste') setTool('pan'); }
+function goHome() { $('home').hidden = false; $('panel').hidden = true; if (view.pinMarks.length || view.shade) { view.pinMarks = []; view.shade = null; view.redraw(); } if (view.tool === 'paste' || view.tool === 'pin') setTool('pan'); }
 $('back').onclick = goHome;
 
 function buildPanels() {
@@ -154,13 +160,15 @@ function buildPanels() {
     tiles.append(tile);
     const el = document.createElement('div');
     el.hidden = true;
-    el.append(wf.kind === 'copy' ? copyPanel() : opPanel(wf.op));
+    el.append(wf.kind === 'copy' ? copyPanel() : wf.kind === 'pins' ? pinsPanel() : opPanel(wf.op));
     body.append(el);
     panels.set(wf.id, el);
   }
   showPanel = (id) => {
     $('home').hidden = true; $('panel').hidden = false;
     for (const [k, el] of panels) el.hidden = k !== id;
+    if (id !== 'pins') { view.pinMarks = []; view.shade = null; view.redraw(); }
+    pinsUi?.refresh();
   };
 }
 
@@ -208,6 +216,62 @@ function copyPanel() {
   pasteKnobs = () => Object.fromEntries(Object.entries(knobs).map(([k, get]) => [k, get()]));
   const out = document.createElement('div'); out.className = 'result'; out.id = 'pasteResult';
   el.append(pasteBtn, out);
+  return el;
+}
+
+function pinsPanel() {
+  const el = document.createElement('div');
+  el.className = 'op';
+  el.innerHTML = `<h2>Pins</h2><p class="help">Move, add or remove a hole's pin positions. The height comes from the green under the new spot. Only the pins change in the file. Slopes are read over 6 ft round each spot, as a golfer reads them; a pin is flagged past 4% or within 5 ft of the edge.</p>`;
+  const holeSel = document.createElement('select');
+  for (const h of session.holes) holeSel.add(new Option(`Hole ${h.number} (par ${h.par})`, String(h.number - 1)));
+  holeSel.onchange = () => { $('hole').value = holeSel.value; view.setFocus(holeBox(session.holes[Number(holeSel.value)])); refresh(); };
+  const shadeBox = document.createElement('label'); shadeBox.className = 'check';
+  shadeBox.innerHTML = '<input type="checkbox" checked> Shade green slopes';
+  const legend = document.createElement('div'); legend.className = 'legend';
+  legend.innerHTML = SLOPE_BANDS.map(([, c, label]) => `<span><i style="background:rgb(${c.join(',')})"></i>${label}</span>`).join('');
+  const list = document.createElement('div'); list.className = 'pins';
+  const out = document.createElement('div'); out.className = 'result';
+  const addBtn = button('+ Add a pin', () => startMove(session.holes[Number(holeSel.value)].pinSlots.findIndex((s) => !s.p)));
+  el.append(holeSel, shadeBox, legend, list, addBtn, out);
+  let moving = null; // slot being placed
+  const shade = (t) => {
+    const sl = greenSlopes(session).byTri.get(t);
+    return sl == null ? null : slopeColor(sl);
+  };
+  shadeBox.querySelector('input').onchange = (e) => { view.shade = e.target.checked ? shade : null; view.redraw(); };
+  const startMove = (slot) => {
+    if (slot < 0) { out.className = 'result warn'; out.textContent = 'All 18 pin slots on this hole are used.'; return; }
+    moving = slot; setTool('pin'); refresh();
+  };
+  const refresh = () => {
+    if ($('panel').hidden || el.parentElement?.hidden) return;
+    if ($('hole').value !== '' && $('hole').value !== holeSel.value) holeSel.value = $('hole').value;
+    const hi = Number(holeSel.value), h = session.holes[hi];
+    if ($('hole').value !== holeSel.value) { $('hole').value = holeSel.value; view.setFocus(holeBox(h)); }
+    view.shade = shadeBox.querySelector('input').checked ? shade : null;
+    list.innerHTML = '';
+    h.pinSlots.forEach((s, i) => {
+      if (!s.p) return;
+      const r = pinReport(session, s.p);
+      const row = document.createElement('div'); row.className = `pin${moving === i ? ' on' : ''}`;
+      const info = r.green ? `${r.slope.toFixed(1)}% slope · ${r.edge != null ? `${Math.round(r.edge)} ft from the edge` : ''}` : 'not on a green';
+      row.innerHTML = `<b>Pin ${i + 1}</b><span class="${r.green && r.slope <= 4 && (r.edge ?? 99) >= 5 ? '' : 'warnText'}">${info}</span>`;
+      row.append(button('Move', () => startMove(i)), button('Remove', () => runPatch(pinPatch(session, hi, i, null), out)));
+      list.append(row);
+    });
+    addBtn.disabled = !h.pinSlots.some((s) => !s.p);
+    view.pinMarks = h.pinSlots.flatMap((s, i) => (s.p ? [{ x: s.p[0], y: s.p[1], label: String(i + 1), on: moving === i }] : []));
+    view.redraw();
+  };
+  pinsUi = {
+    refresh,
+    place(feet) {
+      if (moving == null) return;
+      const slot = moving; moving = null; setTool('pan');
+      runPatch(pinPatch(session, Number(holeSel.value), slot, feet), out);
+    },
+  };
   return el;
 }
 

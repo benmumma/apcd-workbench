@@ -8,8 +8,10 @@ import { flatten } from './ops/patch.js';
 
 /** What the applied patches may change, gathered from session.done. */
 export function allowedChanges(done) {
-  const a = { xy: new Set(), z: new Set(), words: new Set(), ground: new Set(), tris: new Set(), fans: new Set(), topology: false, moved: false };
+  const a = { mesh: false, pins: new Set(), xy: new Set(), z: new Set(), words: new Set(), ground: new Set(), tris: new Set(), fans: new Set(), topology: false, moved: false };
   for (const p of done.flatMap(flatten)) {
+    for (const e of p.pins ?? []) for (let i = 0; i < 12; i++) a.pins.add(e.at + i);
+    if (p.mesh || p.z.points.length || p.words.index.length || p.ground.tris.length) a.mesh = true;
     for (const v of p.z.points) a.z.add(v);
     for (const i of p.words.index) a.words.add(i);
     for (const t of p.ground.tris) a.ground.add(t);
@@ -50,7 +52,15 @@ export async function verifySave(input, output, allowed) {
   for (const e of input.entries) {
     const o = out.find(e.name);
     if (!o) continue;
-    if (e.name === 'vertex' || (e.name === 'MeshIDs' && allowed.topology)) continue;
+    if ((e.name === 'vertex' && allowed.mesh) || (e.name === 'MeshIDs' && allowed.topology)) continue;
+    if (e.name === 'header' && allowed.pins.size) {
+      // Only the bytes of the moved pins may differ.
+      const A = await input.read('header'), B = await out.read('header');
+      let pins = 0; // bytes changed inside the pins
+      if (A.length !== B.length) say("the course header's size changed");
+      else for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) { if (allowed.pins.has(i)) pins++; else { say(`course header byte ${i} changed outside the pins`); break; } }
+      continue;
+    }
     const a = input.data.subarray(e.offset, e.offset + e.packed), b = out.data.subarray(o.offset, o.offset + o.packed);
     if (o.size !== e.size || o.checksum !== e.checksum || o.flags !== e.flags || o.method !== e.method || !same(a, b)) say(`entry '${e.name}' changed`);
     else identical++;
@@ -94,6 +104,7 @@ export async function verifySave(input, output, allowed) {
   }
 
   const parts = [];
+  if (allowed.pins.size) parts.push(`${allowed.pins.size / 12} pin slot${allowed.pins.size === 12 ? '' : 's'} in the course header`);
   if (heights) parts.push(`${heights.toLocaleString()} heights`);
   if (words) parts.push(`${words.toLocaleString()} edge words`);
   if (grounds) parts.push(`${grounds.toLocaleString()} triangles' ground`);
@@ -102,6 +113,6 @@ export async function verifySave(input, output, allowed) {
   if (B.triangleCount > nt0) parts.push(`${(B.triangleCount - nt0).toLocaleString()} new triangles and ${(B.pointCount - nv0).toLocaleString()} new points`);
   const report = `Checked against the original: ${identical} of ${input.entries.length} entries byte-for-byte identical`
     + (input.entries.length - got.length ? ', RayEngine left out for APCD to rebuild' : '')
-    + `. In the mesh, only ${parts.join(', ') || 'nothing'} changed, all inside your edits.`;
+    + `. Only ${parts.join(', ') || 'nothing'} changed, all inside your edits.`;
   return { ok: problems.length === 0, problems, report };
 }

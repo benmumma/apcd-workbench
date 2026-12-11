@@ -19,4 +19,5 @@ export const WORKFLOWS = [
   { id: 'refine', icon: '△', label: 'Refine mesh', kind: 'op', op: refineMesh },
   { id: 'slope-bunkers', icon: '◒', label: 'Sloping bunkers', kind: 'op', op: slopeBunkers },
   { id: 'sharpness', icon: '◇', label: 'Edge sharpness', kind: 'op', op: sharpness },
+  { id: 'pins', icon: '⚑', label: 'Pins & green slopes', kind: 'pins' },
 ];

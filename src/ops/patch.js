@@ -13,6 +13,7 @@ export function makePatch(label, summary) {
     words: { index: [], from: [], to: [] },
     ground: { tris: [], from: [], to: [] }, // [material, mapping] pairs
     mesh: null, // { before: Terrain, after: Terrain, touchedTris, touchedPoints, touchedWords }
+    pins: [],   // { hole, slot, at (header byte offset), from: [x, y, z] | null, to: [x, y, z] | null }
   };
 }
 
@@ -26,7 +27,7 @@ export function flatten(p) { return p.group ? p.group.flatMap(flatten) : [p]; }
 
 export function isEmpty(p) {
   if (p.group) return p.group.length === 0;
-  return !p.mesh && p.z.points.length === 0 && p.words.index.length === 0 && p.ground.tris.length === 0;
+  return !p.mesh && !(p.pins?.length) && p.z.points.length === 0 && p.words.index.length === 0 && p.ground.tris.length === 0;
 }
 
 /** @returns the terrain to use from now on */

@@ -44,3 +44,11 @@ body.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 .overlay:empty { display: none; }
 .steps { margin: 0 0 8px; padding-left: 18px; color: var(--muted); }
 .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; margin: 6px 0; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -2px; }
+.pins { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.pin { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px; align-items: center; font-size: 13px; padding: 3px 4px; border-radius: 4px; }
+.pin.on { background: rgba(255, 235, 59, 0.15); }
+.pin button { padding: 2px 8px; }
+.warnText { color: #f0b429; }
