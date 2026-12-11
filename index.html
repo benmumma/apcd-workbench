@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>APCD Workbench</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>APCD Workbench</h1>
+      <label class="button primary">Open course…<input id="open" type="file" accept=".crz,.CRZ" hidden /></label>
+      <span id="file" class="muted">Open a Course Designer save (.crz), or drop it here.</span>
+      <span class="grow"></span>
+      <button id="undo" disabled>Undo</button>
+      <button id="redo" disabled>Redo</button>
+      <button id="save" class="primary" disabled>Save as .crz…</button>
+    </header>
+    <main>
+      <aside>
+        <section id="about">
+          <p>Edits your own <b>Course Designer saves</b> in your browser. The file never leaves this computer.</p>
+          <p class="muted">Locked (play-only) courses can't be opened. Every save is a new file; your original is never changed.</p>
+        </section>
+        <section id="course" hidden></section>
+        <div id="ops"></div>
+        <section id="notice" hidden></section>
+      </aside>
+      <div class="map">
+        <canvas id="map"></canvas>
+        <div id="picks" class="overlay" hidden>
+          <span id="pickText"></span> <button id="clearPicks">Clear</button>
+        </div>
+        <div class="hint muted">Scroll to zoom, drag to pan, click ground to pick it.</div>
+      </div>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
